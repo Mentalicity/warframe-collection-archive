@@ -39,12 +39,13 @@ export default function App(){
 
  useEffect(()=>{
   if(!supabase)return;
+  const client=supabase;
   let alive=true;
   const hydrate=async(nextUser:User|null)=>{
    if(!alive)return;
    setCloudReady(false);setUser(nextUser);
    if(!nextUser){authHydrated.current=false;return}
-   const {data,error}=await supabase.from('collection_progress').select('data,display_name').eq('user_id',nextUser.id).maybeSingle();
+   const {data,error}=await client.from('collection_progress').select('data,display_name').eq('user_id',nextUser.id).maybeSingle();
    if(!alive)return;
    if(error){setAuthMessage('Could not load cloud progress: '+error.message);return}
    if(data?.data){
@@ -53,22 +54,23 @@ export default function App(){
     setDisplayName(data.display_name||nextUser.user_metadata?.display_name||'');
    }else{
     const localData={owned:read(OWN),parts:read(PARTS),mastered:read(MASTERED),progress:read('orbital-progression-v1')};
-    const {error:saveError}=await supabase.from('collection_progress').upsert({user_id:nextUser.id,data:localData,display_name:nextUser.user_metadata?.display_name||''},{onConflict:'user_id'});
+    const {error:saveError}=await client.from('collection_progress').upsert({user_id:nextUser.id,data:localData,display_name:nextUser.user_metadata?.display_name||''},{onConflict:'user_id'});
     if(saveError){setAuthMessage('Local progress is safe, but migration failed: '+saveError.message);return}
     setOwned(localData.owned);setParts(localData.parts);setMastered(localData.mastered);setProgress(localData.progress);
     setDisplayName(nextUser.user_metadata?.display_name||'');
    }
    authHydrated.current=true;setCloudReady(true);
   };
-  supabase.auth.getSession().then(({data})=>hydrate(data.session?.user||null));
-  const {data:{subscription}}=supabase.auth.onAuthStateChange((event,session)=>{if(event==='PASSWORD_RECOVERY'){setAuthOpen(true);setAuthMode('reset');setAuthMessage('Choose a new password for your account.')}void hydrate(session?.user||null)});
+  client.auth.getSession().then(({data})=>hydrate(data.session?.user||null));
+  const {data:{subscription}}=client.auth.onAuthStateChange((event,session)=>{if(event==='PASSWORD_RECOVERY'){setAuthOpen(true);setAuthMode('reset');setAuthMessage('Choose a new password for your account.')}void hydrate(session?.user||null)});
   return()=>{alive=false;subscription.unsubscribe()};
  },[]);
  useEffect(()=>{
   if(!supabase||!user||!cloudReady||!authHydrated.current)return;
+  const client=supabase;
   const timer=window.setTimeout(async()=>{
    const payload={owned,parts,mastered,progress};
-   const {error}=await supabase.from('collection_progress').upsert({user_id:user.id,data:payload,display_name:displayName},{onConflict:'user_id'});
+   const {error}=await client.from('collection_progress').upsert({user_id:user.id,data:payload,display_name:displayName},{onConflict:'user_id'});
    if(error)setAuthMessage('Cloud save issue: '+error.message);
   },700);
   return()=>window.clearTimeout(timer);
@@ -120,7 +122,7 @@ export default function App(){
  };
  const signOut=async()=>{if(supabase)await supabase.auth.signOut();setAuthOpen(false);};
 
- const slots=(item:Item)=>{if(item.recipeType==='collection')return [];const base=(recipes[item.recipeType]||[]).map(s=>({...s,options:s.options?[...s.options]:undefined}));if(item.id==='melee-corufell-prime')base.push({id:'stock',name:'Stock'});if(['melee-cobra-crane-prime','melee-silva-aegis-prime'].includes(item.id)){const guard=base.find(s=>s.id==='guard');if(guard){guard.name='Guard';delete guard.options}}return base};const key=(item:Item,slot:Slot)=>item.id+'::'+slot.id;const state=(item:Item,slot:Slot)=>parts[key(item,slot)]||{owned:false,choice:slot.options?.[0]||''};
+ const slots=(item:Item)=>{if(item.recipeType==='collection')return [];const base=(recipes[item.recipeType]||[]).map(s=>({...s,options:s.options?[...s.options]:undefined}));if(item.id==='melee-corufell-prime')base.push({id:'stock',name:'Stock',options:undefined});if(['melee-cobra-crane-prime','melee-silva-aegis-prime'].includes(item.id)){const guard=base.find(s=>s.id==='guard');if(guard){guard.name='Guard';delete guard.options}}return base};const key=(item:Item,slot:Slot)=>item.id+'::'+slot.id;const state=(item:Item,slot:Slot)=>parts[key(item,slot)]||{owned:false,choice:slot.options?.[0]||''};
  const count=(item:Item)=>{const req=slots(item).filter(s=>!s.optional);return {got:req.filter(s=>state(item,s).owned).length,total:req.length}};
  const filtered=useMemo(()=>items.filter(i=>(category==='All'||i.category===category||(category==='Mastered'&&!!mastered[i.id]))&&(!['Warframes','Primary','Secondary','Melee','Companions'].includes(category)||variantFilter==='All'||(variantFilter==='Prime'?i.variant==='Prime':i.variant!=='Prime'))&&i.name.toLowerCase().includes(query.toLowerCase())&&(!missing||!owned[i.id])&&(!incomplete||(count(i).total>0&&count(i).got<count(i).total))).sort((a,b)=>a.name.localeCompare(b.name,undefined,{sensitivity:'base'})),[category,variantFilter,query,missing,incomplete,owned,parts,mastered]);
  const progressionXp=calcProgressXp(progress);const progressionMax=214002;const totalParts=items.reduce((n,i)=>n+slots(i).filter(s=>!s.optional).length,0);const gotParts=items.reduce((n,i)=>n+slots(i).filter(s=>!s.optional&&state(i,s).owned).length,0);const ownedCount=items.filter(i=>owned[i.id]).length;const masteryItems=items.filter((i,idx)=>items.findIndex(j=>j.name.toLowerCase()===i.name.toLowerCase())===idx);const possibleXp=masteryItems.reduce((n,i)=>n+masteryXp(i),0)+progressionMax;const earnedXp=masteryItems.reduce((n,i)=>n+(items.some(j=>j.name.toLowerCase()===i.name.toLowerCase()&&mastered[j.id])?masteryXp(i):0),0)+progressionXp;const masteryRank=rankFromXp(earnedXp);const potentialRank=rankFromXp(possibleXp);
